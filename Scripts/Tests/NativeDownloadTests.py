@@ -29,7 +29,9 @@ harness = r'''
 import Foundation
 actor Counter {
  var count = 0, peak = 0
- func enter() { count += 1; peak = max(peak, count) }
+ var restricted = false
+ func restrict() { restricted = true }
+ func enter() { count += 1; peak = max(peak, count); if restricted { precondition(count <= 1) } }
  func leave() { count -= 1 }
 }
 @main struct Test {
@@ -61,6 +63,27 @@ actor Counter {
    try await group.waitForAll()
   }
   let peak = await counter.peak; precondition(peak == 3)
+  let adjustable = DownloadPermitPool(limit:1), adjusted = Counter()
+  let work = (0..<8).map { _ in Task {
+    try await adjustable.withPermit {
+      await adjusted.enter(); try await Task.sleep(for:.milliseconds(250)); await adjusted.leave()
+    }
+  }}
+  try await Task.sleep(for:.milliseconds(40))
+  let initial = await adjusted.count; precondition(initial == 1)
+  await adjustable.setLimit(4)
+  try await Task.sleep(for:.milliseconds(40))
+  let expanded = await adjusted.count; precondition(expanded == 4)
+  await adjustable.setLimit(1)
+  await adjusted.restrict()
+  for task in work { try await task.value }
+  print("PASS: live concurrency increase and decrease preserve active transfers")
+  precondition(NativeDownloadFilename.make(name:"支付宝",version:"10.8.1",fallback:"123.ipa",removeUpdates:false)=="支付宝_10.8.1.ipa")
+  precondition(NativeDownloadFilename.make(name:"../App:Test",version:"1/2",fallback:"123.ipa",removeUpdates:true)=="_App_Test_1_2_no-update.ipa")
+  precondition(NativeDownloadFilename.make(name:"",version:"",fallback:"123_1.ipa",removeUpdates:false)=="123_1.ipa")
+  let longName = NativeDownloadFilename.make(name:String(repeating:"测",count:200),version:"1",fallback:"123.ipa",removeUpdates:true)
+  precondition(longName.utf8.count < 255)
+  print("PASS: readable, sanitized and bounded filenames")
   let gate = DownloadPermitPool(limit:1)
   let owner = Task { try await gate.withPermit { try await Task.sleep(for:.milliseconds(300)) } }
   try await Task.sleep(for:.milliseconds(30))

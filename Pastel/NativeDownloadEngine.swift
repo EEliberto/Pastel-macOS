@@ -13,10 +13,12 @@ struct NativeDownloadSpec: Codable, Sendable {
   let credentials: Data
   let email: String
   let removeUpdates: Bool
+  var displayAppName: String? = nil
+  var displayVersion: String? = nil
 }
 
 enum NativeDownloadEvent: Sendable {
-  case waiting, authenticating
+  case waiting, waitingDownload, waitingPackaging, authenticating
   case transferring(Int64, Int64)
   case packaging
 }
@@ -34,17 +36,28 @@ struct NativeDownloadError: LocalizedError, Sendable {
 // FIFO, cancellation-aware permits. A cancelled owner retains its permit until
 // its operation has actually stopped; resume cannot overlap an old writer.
 actor DownloadPermitPool {
-  private var available: Int
+  private var limit: Int
+  private var active = 0
   private var waiters: [(UUID, CheckedContinuation<Void, Error>)] = []
-  init(limit: Int) { available = limit }
+  init(limit: Int) { self.limit = max(1, limit) }
+  func setLimit(_ value: Int) {
+    limit = max(1, value)
+    drain()
+  }
+  private func drain() {
+    while active < limit && !waiters.isEmpty {
+      active += 1
+      waiters.removeFirst().1.resume()
+    }
+  }
   func withPermit<T: Sendable>(_ operation: @Sendable () async throws -> T) async throws -> T {
     let id = UUID()
     try await withTaskCancellationHandler {
       try Task.checkCancellation()
       try await withCheckedThrowingContinuation {
         (continuation: CheckedContinuation<Void, Error>) in
-        if available > 0 {
-          available -= 1
+        if active < limit {
+          active += 1
           continuation.resume()
         } else {
           waiters.append((id, continuation))
@@ -62,7 +75,8 @@ actor DownloadPermitPool {
     waiters.remove(at: index).1.resume(throwing: CancellationError())
   }
   private func release() {
-    if waiters.isEmpty { available += 1 } else { waiters.removeFirst().1.resume() }
+    active -= 1
+    drain()
   }
 }
 
@@ -359,10 +373,14 @@ actor NativeDownloadEngine {
   private let transfers = DownloadPermitPool(limit: 3)
   private let packaging = DownloadPermitPool(limit: 1)
 
+  func setDownloadLimit(_ value: Int) async {
+    await transfers.setLimit(min(10, max(1, value)))
+  }
+
   func run(_ spec: NativeDownloadSpec, event: @escaping @Sendable (NativeDownloadEvent) -> Void)
     async throws -> URL
   {
-    event(.waiting)
+    await setDownloadLimit(UserDefaults.standard.object(forKey: "maximumConcurrentDownloads") as? Int ?? 3)
     var prepared = try await prepare(spec, event: event)
     var plan = try decodePlan(prepared)
     let raw = spec.workspace.appendingPathComponent("download.ipa.tmp")
@@ -370,7 +388,7 @@ actor NativeDownloadEngine {
     var refreshed = false
     while true {
       let currentPlan = plan
-      event(.waiting)
+      event(.waitingDownload)
       do {
         try await transfers.withPermit {
           var attempt = 0
@@ -410,7 +428,7 @@ actor NativeDownloadEngine {
     try Task.checkCancellation()
     // Hash and ZIP work are never performed on the UI actor.
     try await Self.verify(raw, md5: plan.md5)
-    event(.waiting)
+    event(.waitingPackaging)
     let planForPackaging = plan
     let preparedForPackaging = prepared
     let result = try await packaging.withPermit {
@@ -427,7 +445,17 @@ actor NativeDownloadEngine {
       else {
         throw NativeDownloadError(code: "INVALID_PATH", message: "下载组件返回了无效文件名。")
       }
-      let filename = spec.removeUpdates ? String(name.dropLast(4)) + "_no-update.ipa" : name
+      var metadata: [String: Any] = [:]
+      if let payload = Data(base64Encoded: planForPackaging.payload),
+         let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
+         let encoded = object["Metadata"] as? String, let data = Data(base64Encoded: encoded),
+         let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] {
+        metadata = plist
+      }
+      let filename = NativeDownloadFilename.make(
+        name: spec.displayAppName ?? metadata["itemName"] as? String ?? "",
+        version: metadata["bundleShortVersionString"].map { String(describing: $0) } ?? spec.displayVersion ?? "",
+        fallback: name, removeUpdates: spec.removeUpdates)
       let staging = spec.workspace.appendingPathComponent(filename)
       guard
         let preparedObject = try JSONSerialization.jsonObject(with: preparedForPackaging)
@@ -463,7 +491,8 @@ actor NativeDownloadEngine {
   private func prepare(
     _ spec: NativeDownloadSpec, event: @escaping @Sendable (NativeDownloadEvent) -> Void
   ) async throws -> Data {
-    try await authentication.withPermit {
+    event(.waiting)
+    return try await authentication.withPermit {
       event(.authenticating)
       let output = try await NativeWorker().run(
         executable: spec.node, arguments: ["main.js"], directory: spec.project,
@@ -555,5 +584,21 @@ actor NativeDownloadEngine {
         } catch { continuation.resume(throwing: error) }
       }
     }
+  }
+}
+
+// Keep downloaded files readable without allowing metadata to escape the folder.
+enum NativeDownloadFilename {
+  static func make(name: String, version: String, fallback: String, removeUpdates: Bool) -> String {
+    func clean(_ value: String) -> String {
+      let forbidden = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:\\"))
+      return value.components(separatedBy: forbidden).joined(separator: "_")
+        .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ".")))
+    }
+    let title = clean(name), version = clean(version)
+    var base = title.isEmpty ? clean(String(fallback.dropLast(4))) : title + (version.isEmpty ? "" : "_" + version)
+    if base.isEmpty { base = "App" }
+    while base.utf8.count > 200 { base.removeLast() }
+    return base + (removeUpdates ? "_no-update" : "") + ".ipa"
   }
 }

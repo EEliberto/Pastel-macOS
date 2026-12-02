@@ -61,12 +61,29 @@ struct TestView: View {
     }
    }
   }
-  precondition(name == "paused" ? redPixels>0 : redPixels==0,
-               "Delete icon leaked into progress, or disappeared from paused controls")
+  // During the system blur transition symbols are intentionally indistinct.
+  if name != "split-start" && name != "split-middle" {
+   precondition((name == "paused" || name == "split-end") ? redPixels>0 : redPixels==0,
+                "Delete icon leaked into progress, or disappeared from paused controls")
+  }
  }
  Task { @MainActor in
   try? await Task.sleep(for:.seconds(1))
   capture("running")
+  click(200)
+  try? await Task.sleep(for:.milliseconds(20))
+  capture("split-start")
+  try? await Task.sleep(for:.milliseconds(80))
+  capture("split-middle")
+  try? await Task.sleep(for:.milliseconds(400))
+  capture("split-end")
+  click(183)
+  try? await Task.sleep(for:.milliseconds(400))
+  state.progress=0.68
+  try? await Task.sleep(for:.milliseconds(20))
+  capture("number-transition")
+  try? await Task.sleep(for:.milliseconds(400))
+  capture("number-settled")
   for delay in [30,60,100,200,350,30,60,100,200,350] {
    state.paused=false
    try? await Task.sleep(for:.milliseconds(400))

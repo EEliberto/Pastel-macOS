@@ -1,6 +1,126 @@
 {
   "sourceLanguage" : "zh-Hans",
   "strings" : {
+  "等待下载": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Waiting to download"
+        }
+      },
+      "zh-Hant": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "等待下載"
+        }
+      },
+      "zh-HK": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "等待下載"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "ダウンロード待ち"
+        }
+      },
+      "ko": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "다운로드 대기 중"
+        }
+      },
+      "th": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "รอดาวน์โหลด"
+        }
+      }
+    }
+  },
+  "等待处理": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Waiting to process"
+        }
+      },
+      "zh-Hant": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "等待處理"
+        }
+      },
+      "zh-HK": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "等待處理"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "処理待ち"
+        }
+      },
+      "ko": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "처리 대기 중"
+        }
+      },
+      "th": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "รอประมวลผล"
+        }
+      }
+    }
+  },
+  "同时下载数量": {
+    "localizations": {
+      "en": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "Simultaneous downloads"
+        }
+      },
+      "zh-Hant": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "同時下載數量"
+        }
+      },
+      "zh-HK": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "同時下載數量"
+        }
+      },
+      "ja": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "同時ダウンロード数"
+        }
+      },
+      "ko": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "동시 다운로드 수"
+        }
+      },
+      "th": {
+        "stringUnit": {
+          "state": "translated",
+          "value": "จำนวนการดาวน์โหลดพร้อมกัน"
+        }
+      }
+    }
+  },
   "下载组件返回了过大的响应。": {
     "localizations": {
       "en": {

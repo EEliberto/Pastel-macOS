@@ -10,6 +10,20 @@ const catalogClient = axios.create({
     validateStatus: (status) => status >= 200 && status < 300,
 });
 
+// Storefront and display language are independent (e.g. Chinese names in US).
+export function catalogLocale(language = process.env.IPA_LANG || 'en') {
+    const code = language.toLowerCase().replaceAll('_', '-');
+    if (code.startsWith('zh')) return /hant|tw|hk/.test(code) ? 'zh_tw' : 'zh_cn';
+    return {ja: 'ja_jp', ko: 'ko_kr', th: 'th_th'}[code.split('-')[0]] || 'en_us';
+}
+catalogClient.interceptors.request.use(config => {
+    config.headers['Accept-Language'] = catalogLocale().replace('_', '-');
+    if (new URL(config.url).hostname === 'itunes.apple.com') {
+        config.params = {...config.params, lang: catalogLocale()};
+    }
+    return config;
+});
+
 function asText(value) {
     if (value === undefined || value === null) return '';
     return String(value).trim();
