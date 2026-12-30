@@ -6,9 +6,12 @@
   <p>在 Mac 上搜索 iOS、iPadOS 或 visionOS App，浏览版本记录，并从 Apple 获取所选版本。</p>
   <br>
   <p>
-    <a href="https://github.com/EEliberto/Pastel-macOS/releases/latest"><strong>下载 Pastel</strong></a>
+    <a href="https://github.com/EEliberto/Pastel-macOS/releases/latest"><img src="https://img.shields.io/github/v/release/EEliberto/Pastel-macOS?sort=date&amp;display_name=release&amp;label=%E6%9C%80%E6%96%B0%E7%89%88%E6%9C%AC" alt="Pastel 最新版本"></a>
+  </p>
+  <p>
+    <a href="https://github.com/EEliberto/Pastel-macOS/releases/latest"><strong>下载最新版</strong></a>
     &nbsp;&nbsp;·&nbsp;&nbsp;
-    <a href="release-notes/20261109/release-notes.md">查看新功能</a>
+    <a href="https://github.com/EEliberto/Pastel-macOS/releases">查看更新日志</a>
   </p>
   <p><sub>需要 macOS 26 或更高版本，以及搭载 Apple 芯片的 Mac。</sub></p>
   <br>
@@ -64,7 +67,7 @@ Pastel 使用 SwiftUI 构建，采用 Apple 的最新 Liquid Glass 设计语言�
 
 ## 开始使用
 
-1. 下载最新的 [Pastel DMG](https://github.com/EEliberto/Pastel-macOS/releases/latest)。
+1. 前往 [最新发布页](https://github.com/EEliberto/Pastel-macOS/releases/latest)，下载 DMG 安装包。
 2. 将 Pastel 拖移到“应用程序”文件夹，然后打开 App。
 3. 前往“设置”→“Apple 账户”，添加账户并按提示完成双重认证。
 4. 选择 App 与版本，然后开始下载。
@@ -74,14 +77,6 @@ Pastel 使用 SwiftUI 构建，采用 Apple 的最新 Liquid Glass 设计语言�
 </p>
 
 Apple 账户密码与会话数据使用 AES-GCM 加密保存，主密钥由 macOS Keychain 保护。Pastel 使用 Apple App Store 认证与下载服务，并复用已加密保存的认证状态，减少重复登录与等待。
-
-<br>
-
-## Pastel 20261109
-
-此更新修复首次下载尚未获取的免费 App 时反复提示重新登录的问题，改进免费许可获取与令牌过期后的自动重试。
-
-[阅读完整更新日志](release-notes/20261109/release-notes.md)
 
 <br>
 
