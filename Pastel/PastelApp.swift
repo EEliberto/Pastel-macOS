@@ -2700,6 +2700,12 @@ enum RightPanelMode: String, CaseIterable, Identifiable {
     }
 }
 
+// NSTrackingArea sends mouseEntered: to the segment cell. Suppress only the
+// rollover capsule. AppKit still handles mouse exit, selection and dragging.
+private final class MainModeCell: NSSegmentedCell {
+    @objc(mouseEntered:) func mouseEntered(with event: NSEvent) {}
+}
+
 // The macOS SwiftUI segmented Picker drops SF Symbols from combined labels.
 // Let AppKit draw and track the segments while keeping both icons and titles.
 private struct MainModePicker: NSViewRepresentable {
@@ -2715,11 +2721,15 @@ private struct MainModePicker: NSViewRepresentable {
     }
 
     func makeNSView(context: Context) -> NSSegmentedControl {
-        let control = NSSegmentedControl(labels: RightPanelMode.allCases.map(\.title),
-                                         trackingMode: .selectOne, target: context.coordinator,
-                                         action: #selector(Coordinator.selectMode(_:)))
+        let control = NSSegmentedControl(frame: .zero)
+        control.cell = MainModeCell()
+        control.segmentCount = RightPanelMode.allCases.count
+        control.trackingMode = .selectOne
+        control.target = context.coordinator
+        control.action = #selector(Coordinator.selectMode(_:))
         control.setAccessibilityLabel(String(localized: "功能切换"))
         for (index, mode) in RightPanelMode.allCases.enumerated() {
+            control.setLabel(mode.title, forSegment: index)
             control.setImage(NSImage(systemSymbolName: mode.systemImage, accessibilityDescription: nil), forSegment: index)
         }
         return control

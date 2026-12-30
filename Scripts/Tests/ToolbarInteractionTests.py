@@ -55,6 +55,8 @@ struct Fixture: View {
         func checkLayout() {
             let current = descendants(root)
             precondition(current.contains { $0 === control })
+            precondition(control.cell is MainModeCell)
+            precondition(control.cell?.responds(to: #selector(NSResponder.mouseEntered(with:))) == true)
             precondition(current.contains { $0 === splitView })
             precondition(sidebars.allSatisfy { original in current.contains { $0 === original } })
             precondition(control.bounds.width >= control.intrinsicContentSize.width + 31)
