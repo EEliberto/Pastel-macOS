@@ -3,6 +3,26 @@
     <channel>
         <title>Pastel</title>
         <item>
+            <title>20261230.1</title>
+            <pubDate>Wed, 30 Dec 2026 10:25:28 +0800</pubDate>
+            <link>https://github.com/EEliberto/Pastel-macOS/releases/tag/Pastel20261230.1</link>
+            <sparkle:version>2026123002</sparkle:version>
+            <sparkle:shortVersionString>20261230.1</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <sparkle:criticalUpdate/>
+            <description sparkle:format="plain-text"><![CDATA[感谢你使用 Pastel！
+
+本次 20261230.1 更新内容
+
+1. 修复鼠标悬停在顶部“搜索”或“下载”时，未选中的按钮也显示灰色胶囊的问题。
+2. 保留当前选中项的高亮和系统原生的点击、拖动切换动画。
+
+如果你在使用 Pastel 时遇到任何问题，请在 GitHub 中提交 Issue。
+]]></description>
+            <enclosure url="https://github.com/EEliberto/Pastel-macOS/releases/download/Pastel20261230.1/Pastel-20261230.1-build-2026123002.dmg" sparkle:edSignature="Ln/rlgzH4HBf4P+no11uyCYoDBjnAS5J1m0FGUAhUJQPCXdkkZqACodpEOeihnXS5MQg2hbKRI9Ufk3H+fqMBg==" length="72801785" type="application/octet-stream"/>
+        </item>
+        <item>
             <title>20261230</title>
             <pubDate>Wed, 30 Dec 2026 09:57:49 +0800</pubDate>
             <link>https://github.com/EEliberto/Pastel-macOS/releases/tag/Pastel20261230</link>
