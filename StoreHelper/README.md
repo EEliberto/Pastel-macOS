@@ -1,9 +1,10 @@
 # Pastel Store Helper
 
-The helper pins ipatool to `v2.8.0` (`72c47d538b72`, 2026-11-08), including
-native Store AMD/Anisette provisioning and commerce request proofs. This version
-also sends the current Store User-Agent when acquiring a free App license; the
-older default User-Agent can incorrectly produce a password-token-expired error.
+The macOS arm64 helper uses ipatool v2.8.3 with the gateway error and
+authentication state fixes listed in `upstream.json`. The upstream update
+bounds individual requests for authentication assets and recognizes invalid
+or expired verification codes. Both the current and legacy asset caches are
+supported. Existing encrypted sessions keep their original storage format.
 
 Rebuild the executable shipped with Xcode after changing this directory:
 
@@ -72,29 +73,23 @@ python3 Scripts/Tests/NativeDownloadTests.py
 python3 Scripts/Tests/DownloadResumeTests.py
 ```
 
-## Upstream monitoring
+## Manual upstream review
 
-`upstream.json` records the exact base, applied patches and reviewed head. See
-`ipatool/PASTEL-PATCH.md` for the deferred storefront change and validation result.
-`.github/workflows/store-upstream.yml` checks the latest release and main branch
-every twelve hours (or manually). A changed head is staged in a disposable CI
-checkout, then the helper and native transfer tests run. One issue per revision
-links the diff and test result. GitHub Actions must be enabled and the workflow
-must be pushed to the default branch before scheduling takes effect. Notification
-delivery follows the maintainer's GitHub notification preferences.
-
-The monitor never changes installed components, merges changes, or publishes a
-release. Passing fixture tests cannot verify real Apple login, 2FA delivery or
-account licensing. After review and an authorized real-account smoke test,
-update the manifest/patches, rebuild `node/bin/store-helper.gz`, build Pastel,
-and publish through the existing Sparkle feed and EdDSA release-signing process.
-An Apple Developer account is not needed for the existing ad-hoc packaging flow.
-
-Read-only local check:
+Run the read-only check from the repository root when reviewing an update.
 
 ```sh
 python3 Scripts/CheckStoreUpstream.py
 ```
 
-Use `GH_TOKEN` when API rate limiting requires authentication. `--stage` replaces
-the vendored source with a candidate and is intended for disposable CI checkouts.
+The script compares the latest release and main branch with `upstream.json`.
+It can use `GH_TOKEN` or an authenticated GitHub CLI if the public API is rate
+limited. It does not replace sources, run on a schedule or create issues.
+
+See `ipatool/PASTEL-PATCH.md` for the source selection and local changes.
+Generate upstream mocks and run the upstream tests in a disposable copy of
+`StoreHelper/ipatool` so the generated mocks stay out of the bundled helper.
+
+```sh
+go generate ./pkg/...
+go test ./pkg/appstore ./pkg/http ./internal/storeauth ./internal/sap/assets
+```

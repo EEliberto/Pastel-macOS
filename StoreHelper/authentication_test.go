@@ -28,6 +28,9 @@ func TestAuthenticationErrors(t *testing.T) {
 		code, want string
 	}{
 		{"explicit 2FA", fmt.Errorf("login: %w", appstore.ErrAuthCodeRequired), "", "AUTH_CODE_REQUIRED"},
+		{"wrapped invalid code", fmt.Errorf("login: %w", appstore.ErrInvalidAuthCode), "123456", "AUTH_CODE_INVALID"},
+		{"typed rejection", appstore.ErrInvalidCredentials, "", "INVALID_CREDENTIALS"},
+		{"typed rejection with code", fmt.Errorf("login: %w", appstore.ErrInvalidCredentials), "123456", "AUTH_VERIFICATION_FAILED"},
 		{"wrong password", rejected, "", "INVALID_CREDENTIALS"},
 		{"password plus code rejected", rejected, "123456", "AUTH_VERIFICATION_FAILED"},
 		{"invalid code", errors.New("apple did not complete verification; try a fresh 2FA code"), "123456", "AUTH_CODE_INVALID"},
@@ -59,6 +62,9 @@ func TestDeviceStateSurvivesHelpersWithoutPersistingPassword(t *testing.T) {
 		return k
 	}
 	first := open()
+	if _, err := first.Get(anisetteStateKey); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("new device must start provisioning, got %v", err)
+	}
 	if err := first.Set(anisetteStateKey, []byte("provisioned-before-2FA")); err != nil {
 		t.Fatal(err)
 	}

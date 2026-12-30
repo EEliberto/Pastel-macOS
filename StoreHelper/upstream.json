@@ -1,8 +1,13 @@
 {
   "repository": "majd/ipatool",
-  "version": "v2.8.1",
-  "revision": "3b02b4c55576562f2a55284cda9db9a4411d3067",
-  "reviewedRevision": "3b02b4c55576562f2a55284cda9db9a4411d3067",
-  "patches": [],
-  "deferred": []
+  "version": "v2.8.3",
+  "revision": "6a06ec4f3238f63b127b6bea27fc1af35348582e",
+  "reviewedRevision": "893e0439a7f1cd48e590c74032701df6fba86565",
+  "patches": [
+    "5094fc0c90ddfb94fa43d65655dff08187ef3b6d",
+    "893e0439a7f1cd48e590c74032701df6fba86565"
+  ],
+  "deferred": [
+    "068435751f4923db986e9e96038d37ea5af50d4d"
+  ]
 }

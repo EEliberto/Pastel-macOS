@@ -41,7 +41,12 @@ func appleAssetsCached() bool {
 	}
 	// This cache layout is part of the pinned upstream revision. We only use
 	// it for progress text; ipatool still validates every asset's size/hash.
-	root = filepath.Join(root, "ipatool", "sap", "apple-assets-macos-27-26A434-arm64-v4")
+	root = filepath.Join(root, "ipatool", "sap")
+	return hasAppleAssets(filepath.Join(root, "apple-assets-macos-27-26A434-arm64-v5")) ||
+		hasAppleAssets(filepath.Join(root, "apple-assets-macos-27-26A434-arm64-v4"))
+}
+
+func hasAppleAssets(root string) bool {
 	for _, name := range []string{"AppleMediaServices", "commerce", "adid", "CoreFP", "CoreFP.icxs", "fairplayd", "FairPlayIOKit"} {
 		if info, err := os.Stat(filepath.Join(root, name)); err != nil || info.Size() == 0 {
 			return false

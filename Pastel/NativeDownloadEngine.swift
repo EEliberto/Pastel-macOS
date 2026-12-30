@@ -15,12 +15,33 @@ struct NativeDownloadSpec: Codable, Sendable {
   let removeUpdates: Bool
   var displayAppName: String? = nil
   var displayVersion: String? = nil
+
+  // The same job can need a new signed URL hours after verification.
+  // Only the first preparation may submit the user's one-time code.
+  func credentialsForRefresh() throws -> Data {
+    var fields = try JSONDecoder().decode([String: String].self, from: credentials)
+    fields.removeValue(forKey: "code")
+    return try JSONEncoder().encode(fields)
+  }
 }
 
 enum NativeDownloadEvent: Sendable {
-  case waiting, waitingDownload, waitingPackaging, authenticating
+  case waiting, waitingDownload, waitingPackaging, preparing, authenticating, authorizing
   case transferring(Int64, Int64)
   case packaging
+
+  // Only these complete protocol lines are public. The JSON reply contains
+  // private account and download data and must never enter the event stream.
+  init?(phaseLine: Data.SubSequence) {
+    guard phaseLine.count <= 32, phaseLine.starts(with: "@@IPA:phase=".utf8) else { return nil }
+    switch String(decoding: phaseLine, as: UTF8.self) {
+    case "@@IPA:phase=waiting": self = .waiting
+    case "@@IPA:phase=preparing": self = .preparing
+    case "@@IPA:phase=authenticating": self = .authenticating
+    case "@@IPA:phase=authorizing": self = .authorizing
+    default: return nil
+    }
+  }
 }
 
 struct NativeDownloadError: LocalizedError, Sendable {
@@ -101,7 +122,8 @@ private final class NativeWorker: @unchecked Sendable {
     }
   }
   func run(
-    executable: URL, arguments: [String], directory: URL, environment: [String: String], input: Data
+    executable: URL, arguments: [String], directory: URL, environment: [String: String], input: Data,
+    onPhase: (@Sendable (NativeDownloadEvent) -> Void)? = nil
   ) async throws -> Data {
     try await withTaskCancellationHandler {
       try await withCheckedThrowingContinuation { continuation in
@@ -139,14 +161,28 @@ private final class NativeWorker: @unchecked Sendable {
               try? stdin.fileHandleForWriting.close()
             }
             var output = Data()
-            while let chunk = try stdout.fileHandleForReading.read(upToCount: 65_536),
-              !chunk.isEmpty
-            {
+            var lineStart = output.startIndex
+            while true {
+              // A fixed-size FileHandle read can wait for EOF on a pipe.
+              // Process available bytes immediately, including short markers.
+              let chunk = stdout.fileHandleForReading.availableData
+              guard !chunk.isEmpty else { break }
               guard output.count + chunk.count <= 16 * 1024 * 1024 else {
                 self.stop()
                 throw NativeDownloadError(code: "INVALID_RESPONSE", message: "下载组件返回了过大的响应。")
               }
+              var cursor = output.endIndex
               output.append(chunk)
+              if let onPhase {
+                // A pipe read can contain several markers or just part of one.
+                while let end = output[cursor...].firstIndex(of: 10) {
+                  if let phase = NativeDownloadEvent(phaseLine: output[lineStart..<end]) {
+                    onPhase(phase)
+                  }
+                  cursor = end + 1
+                  lineStart = cursor
+                }
+              }
             }
             child.waitUntilExit()
             self.lock.lock()
@@ -421,7 +457,7 @@ actor NativeDownloadEngine {
         break
       } catch let error as NativeDownloadError where error.code == "URL_EXPIRED" && !refreshed {
         refreshed = true
-        prepared = try await prepare(spec, event: event)
+        prepared = try await prepare(spec, refreshing: true, event: event)
         plan = try decodePlan(prepared)
       }
     }
@@ -489,14 +525,16 @@ actor NativeDownloadEngine {
   }
 
   private func prepare(
-    _ spec: NativeDownloadSpec, event: @escaping @Sendable (NativeDownloadEvent) -> Void
+    _ spec: NativeDownloadSpec, refreshing: Bool = false,
+    event: @escaping @Sendable (NativeDownloadEvent) -> Void
   ) async throws -> Data {
     event(.waiting)
     return try await authentication.withPermit {
-      event(.authenticating)
+      event(.preparing)
       let output = try await NativeWorker().run(
         executable: spec.node, arguments: ["main.js"], directory: spec.project,
-        environment: spec.environment, input: spec.credentials)
+        environment: spec.environment, input: refreshing ? spec.credentialsForRefresh() : spec.credentials,
+        onPhase: event)
       return try Self.response(output)
     }
   }

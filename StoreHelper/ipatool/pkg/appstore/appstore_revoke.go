@@ -1,6 +1,7 @@
 package appstore
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -9,15 +10,20 @@ import (
 )
 
 func (t *appstore) Revoke() error {
+	unlock, err := t.lockAuthState(context.Background())
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
 	accountErr := t.keychain.Remove("account")
 	if accountErr != nil {
 		accountErr = fmt.Errorf("failed to remove account from keychain: %w", accountErr)
 	}
 
-	t.kbsyncCache.mu.Lock()
-	defer t.kbsyncCache.mu.Unlock()
-
-	t.kbsyncCache.entry = kbsyncCacheEntry{}
+	t.resetStoreAMDSessionLocked()
+	t.anisetteState = nil
+	t.kbsyncCache = kbsyncCacheEntry{}
 
 	cacheErr := t.keychain.Remove(kbsyncCacheKey)
 	if errors.Is(cacheErr, keyring.ErrKeyNotFound) || errors.Is(cacheErr, fs.ErrNotExist) {

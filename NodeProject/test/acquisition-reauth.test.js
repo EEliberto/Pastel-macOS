@@ -27,3 +27,11 @@ test('missing license does not trigger login', async () => {
     const client = {usedCachedSession:true, async login() {assert.fail('unexpected login');}};
     await assert.rejects(Ipa.prototype._withReauth.call(client, async () => {throw error;}), e => e === error);
 });
+
+for (const code of ['AUTH_SERVICE_ERROR', 'NEEDS_2FA', 'STORE_TIMEOUT', 'STORE_FAILED']) {
+    test(`a cached session does not replay login for ${code}`, async () => {
+        const error = Object.assign(new Error('failed to authenticate: HTTP 403 while preparing session'), {code});
+        const client = {usedCachedSession: true, async login() {assert.fail('unexpected login');}};
+        await assert.rejects(Ipa.prototype._withReauth.call(client, async () => {throw error;}), e => e === error);
+    });
+}

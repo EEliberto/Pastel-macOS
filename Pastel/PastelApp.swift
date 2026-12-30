@@ -1064,7 +1064,7 @@ enum StoreOperationPhase: String {
         case .waitingPackaging: String(localized: "等待处理")
         case .preparing: String(localized: "准备中")
         case .authenticating: String(localized: "认证中")
-        case .authorizing: String(localized: "认证中")
+        case .authorizing: String(localized: "获取许可")
         case .transferring: String(localized: "连接下载")
         case .packaging: String(localized: "处理中")
         }
@@ -1077,7 +1077,7 @@ enum StoreOperationPhase: String {
         case .waitingPackaging: String(localized: "等待处理")
         case .preparing: String(localized: "首次使用正在准备 Apple 认证组件，可能需要几分钟…")
         case .authenticating: String(localized: "正在登录并验证 Apple 账户…")
-        case .authorizing: String(localized: "正在登录并验证 Apple 账户…")
+        case .authorizing: String(localized: "正在获取 App 下载许可…")
         case .transferring: String(localized: "正在连接下载服务器…")
         case .packaging: String(localized: "正在处理下载文件…")
         }
@@ -1856,6 +1856,7 @@ final class DownloadManager {
             cleanup(id: id)
         }
         configs[id] = config
+        configs[id]?.code = ""
         defer { persist() }
 
         let runtime: (projectURL: URL, mainURL: URL, nodeURL: URL)
@@ -2011,6 +2012,7 @@ final class DownloadManager {
     private func startNative(id: String, label: String, config: RunConfig) {
         guard nativeTasks[id] == nil, processes[id]?.isRunning != true else { return }
         configs[id] = config
+        configs[id]?.code = ""
         // A completed job has no remaining partial archive. A fresh download
         // must show preparation, not the previous run's 100%.
         let progress = jobs[id]?.status == .done ? nil : jobs[id]?.progress
@@ -2066,7 +2068,9 @@ final class DownloadManager {
         case .waiting: job.phase = .waiting
         case .waitingDownload: job.phase = .waitingDownload
         case .waitingPackaging: job.phase = .waitingPackaging
+        case .preparing: job.phase = .preparing
         case .authenticating: job.phase = .authenticating
+        case .authorizing: job.phase = .authorizing
         case let .transferring(received, total):
             job.phase = .transferring
             job.progress = total > 0 ? min(1, Double(received) / Double(total)) : nil
@@ -2696,6 +2700,104 @@ enum RightPanelMode: String, CaseIterable, Identifiable {
     }
 }
 
+// The macOS SwiftUI segmented Picker drops SF Symbols from combined labels.
+// Let AppKit draw and track the segments while keeping both icons and titles.
+private struct MainModePicker: NSViewRepresentable {
+    @Binding var selection: RightPanelMode
+
+    func makeCoordinator() -> Coordinator { Coordinator(selection: $selection) }
+
+    func sizeThatFits(_ proposal: ProposedViewSize, nsView control: NSSegmentedControl, context: Context) -> CGSize? {
+        var size = control.intrinsicContentSize
+        // Keep 8 pt of extra padding on each side of the localized labels.
+        size.width += 16 * CGFloat(control.segmentCount)
+        return size
+    }
+
+    func makeNSView(context: Context) -> NSSegmentedControl {
+        let control = NSSegmentedControl(labels: RightPanelMode.allCases.map(\.title),
+                                         trackingMode: .selectOne, target: context.coordinator,
+                                         action: #selector(Coordinator.selectMode(_:)))
+        control.setAccessibilityLabel(String(localized: "功能切换"))
+        for (index, mode) in RightPanelMode.allCases.enumerated() {
+            control.setImage(NSImage(systemSymbolName: mode.systemImage, accessibilityDescription: nil), forSegment: index)
+        }
+        return control
+    }
+
+    func updateNSView(_ control: NSSegmentedControl, context: Context) {
+        context.coordinator.selection = $selection
+        let index = RightPanelMode.allCases.firstIndex(of: selection) ?? -1
+        if control.selectedSegment != index { control.selectedSegment = index }
+    }
+
+    @MainActor final class Coordinator: NSObject {
+        var selection: Binding<RightPanelMode>
+        init(selection: Binding<RightPanelMode>) { self.selection = selection }
+
+        @objc func selectMode(_ sender: NSSegmentedControl) {
+            let index = sender.selectedSegment
+            guard RightPanelMode.allCases.indices.contains(index) else { return }
+            selection.wrappedValue = RightPanelMode.allCases[index]
+        }
+    }
+}
+
+// Read the selection in these small views so a toolbar click doesn't rebuild
+// the navigation split, both lists, and their detail views.
+private struct MainWorkspace<Library: View, Other: View>: View {
+    @Binding var selection: RightPanelMode
+    let library: Library
+    @ViewBuilder let other: (RightPanelMode) -> Other
+    let modeChanged: (RightPanelMode) -> Void
+
+    var body: some View {
+        Group {
+            switch selection {
+            case .search, .download:
+                library
+            case .versions, .logs:
+                other(selection)
+            }
+        }
+        .onChange(of: selection) { _, mode in modeChanged(mode) }
+    }
+}
+
+private struct ModePanes<Search: View, Downloads: View>: View {
+    @Binding var selection: RightPanelMode
+    let search: Search
+    let downloads: Downloads
+
+    var body: some View {
+        let showingDownloads = selection == .download
+        ZStack {
+            search
+                .opacity(showingDownloads ? 0 : 1)
+                .allowsHitTesting(!showingDownloads)
+                .accessibilityHidden(showingDownloads)
+            downloads
+                .opacity(showingDownloads ? 1 : 0)
+                .allowsHitTesting(showingDownloads)
+                .accessibilityHidden(!showingDownloads)
+        }
+    }
+}
+
+private extension View {
+    // On macOS, safeAreaBar can leave the soft edge at the window toolbar.
+    // An inset lets the scroll view cover the full height of the sidebar header.
+    func sidebarHeader(_ header: some View) -> some View {
+        safeAreaInset(edge: .top, spacing: 4) {
+            header
+                .padding(.horizontal, 18)
+                .padding(.vertical, 8)
+        }
+        .scrollEdgeEffectStyle(.soft, for: .top)
+        .contentMargins(.trailing, 0, for: .scrollIndicators)
+    }
+}
+
 struct ContentView: View {
     private enum ManualActionState: Hashable {
         case error
@@ -2706,6 +2808,7 @@ struct ContentView: View {
 
     private enum ActiveField: Hashable {
         case search
+        case downloadSearch
         case manualAppID
         case manualVersionID
     }
@@ -2849,10 +2952,6 @@ struct ContentView: View {
                 catalog.selectedVersionID = nil
             }
         }
-        .onChange(of: rightPanel) { _, panel in
-            activeField = nil
-            if panel == .download { refreshDownloadedFiles() }
-        }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             refreshDownloadedFiles()
         }
@@ -2910,27 +3009,21 @@ struct ContentView: View {
     @ToolbarContentBuilder
     private var adaptiveMainToolbar: some ToolbarContent {
         if #available(macOS 26.1, *) {
-            ToolbarItem(placement: .principal) {
-                floatingModeBar
-            }
-            .sharedBackgroundVisibility(.hidden)
-            .visibilityPriority(.high)
-
-            ToolbarItem(placement: .primaryAction) {
-                toolbarSettingsButton
-            }
-            .sharedBackgroundVisibility(.hidden)
-            .visibilityPriority(.high)
+            mainToolbar.visibilityPriority(.high)
         } else {
-            ToolbarItem(placement: .principal) {
-                floatingModeBar
-            }
-            .sharedBackgroundVisibility(.hidden)
+            mainToolbar
+        }
+    }
 
-            ToolbarItem(placement: .primaryAction) {
-                toolbarSettingsButton
-            }
-            .sharedBackgroundVisibility(.hidden)
+    @ToolbarContentBuilder
+    private var mainToolbar: some ToolbarContent {
+        ToolbarItem(placement: .principal) {
+            MainModePicker(selection: $rightPanel)
+        }
+        ToolbarItem(placement: .primaryAction) {
+            Button("设置", systemImage: "gear", action: showSettings)
+                .labelStyle(.iconOnly)
+                .help(String(localized: "设置"))
         }
     }
 
@@ -2938,21 +3031,6 @@ struct ContentView: View {
         Rectangle()
             .fill(.windowBackground)
             .ignoresSafeArea()
-    }
-
-    private var toolbarSettingsButton: some View {
-        Button {
-            showSettings()
-        } label: {
-            Image(systemName: "gear")
-                .font(.system(size: 15, weight: .regular))
-                .frame(width: 35, height: 35)
-                .contentShape(Circle())
-                .glassEffect(.regular, in: Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "设置"))
-        .help(String(localized: "设置"))
     }
 
     private func showSettings() {
@@ -2964,135 +3042,22 @@ struct ContentView: View {
         showSettings()
     }
 
-    private var floatingModeBar: some View {
-        GlassEffectContainer(spacing: 6) {
-            HStack(spacing: 0) {
-                ForEach(Array(RightPanelMode.allCases.enumerated()), id: \.element.id) { index, mode in
-                    Button {
-                        rightPanel = mode
-                    } label: {
-                        HStack(spacing: 4) {
-                            Image(systemName: mode.systemImage)
-                                .font(.system(size: 14.5, weight: .regular))
-                            Text(mode.title)
-                                .font(.system(size: 13.2, weight: .regular))
-                        }
-                            .frame(minHeight: 27)
-                            .padding(.horizontal, 16)
-                            .fixedSize(horizontal: true, vertical: false)
-                            .contentShape(Capsule())
-                            .background {
-                                if rightPanel == mode {
-                                    Capsule()
-                                        .fill(modeSelectionFill)
-                                } else if searchFeature.hoveredMode == mode {
-                                    Capsule()
-                                        .fill(modeHoverFill)
-                                }
-                            }
-                    }
-                    .buttonStyle(StablePressButtonStyle())
-                    .foregroundStyle(rightPanel == mode ? modeSelectionText : Color.secondary)
-                    .onHover { isHovering in
-                        if isHovering {
-                            searchFeature.hoveredMode = mode
-                        } else if searchFeature.hoveredMode == mode {
-                            searchFeature.hoveredMode = nil
-                        }
-                    }
-
-                    if index < RightPanelMode.allCases.count - 1 {
-                        Rectangle()
-                            .fill(modeDividerColor)
-                            .frame(width: 1, height: 18)
-                            .padding(.horizontal, 2)
-                            .opacity(shouldShowModeDivider(after: index) ? 1 : 0)
-                    }
+    private var mainWorkspace: some View {
+        MainWorkspace(selection: $rightPanel, library: libraryWorkspace) { mode in
+            Group {
+                if mode == .versions {
+                    versionsWorkspace
+                } else {
+                    logsWorkspace
                 }
             }
-            .padding(4)
-            .background {
-                Capsule()
-                    .fill(modeBarBaseFill)
-                    .shadow(color: modeBarShadow, radius: modeBarShadowRadius, x: 0, y: modeBarShadowY)
-            }
-            .overlay {
-                Capsule()
-                    .stroke(modeBarStroke, lineWidth: 1)
-            }
-            .glassEffect(.regular.tint(modeBarGlassTint), in: Capsule())
-        }
-    }
-
-    private var modeSelectionFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.24) : Color.black.opacity(0.065)
-    }
-
-    private var modeHoverFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.14) : Color.black.opacity(0.04)
-    }
-
-    private var modeSelectionText: Color {
-        colorScheme == .dark ? Color.white : Color.primary
-    }
-
-    private var modeDividerColor: Color {
-        colorScheme == .dark ? Color.white.opacity(0.17) : Color(nsColor: .separatorColor).opacity(0.38)
-    }
-
-    private var modeBarBaseFill: Color {
-        colorScheme == .dark ? Color.white.opacity(0.045) : Color.white.opacity(0.68)
-    }
-
-    private var modeBarGlassTint: Color {
-        colorScheme == .dark ? Color(red: 0.10, green: 0.12, blue: 0.16).opacity(0.34) : Color.white.opacity(0.44)
-    }
-
-    private var modeBarStroke: Color {
-        colorScheme == .dark ? Color.white.opacity(0.16) : Color.black.opacity(0.04)
-    }
-
-    private var modeBarShadow: Color {
-        colorScheme == .dark ? Color.black.opacity(0.18) : Color.black.opacity(0.09)
-    }
-
-    private var modeBarShadowRadius: CGFloat {
-        colorScheme == .dark ? 9 : 16
-    }
-
-    private var modeBarShadowY: CGFloat {
-        colorScheme == .dark ? 5 : 8
-    }
-
-    private func shouldShowModeDivider(after index: Int) -> Bool {
-        let modes = RightPanelMode.allCases
-        guard index < modes.count - 1 else { return false }
-        return modes[index] != rightPanel
-            && modes[index + 1] != rightPanel
-            && modes[index] != searchFeature.hoveredMode
-            && modes[index + 1] != searchFeature.hoveredMode
-    }
-
-    private var mainWorkspace: some View {
-        Group {
-            switch rightPanel {
-            case .search:
-                libraryWorkspace
-            case .versions:
-                versionsWorkspace
-                    .padding(.top, 82)
-                    .padding(.horizontal, 34)
-                    .padding(.bottom, 30)
-                    .frame(maxWidth: 1220, maxHeight: .infinity)
-            case .download:
-                libraryWorkspace
-            case .logs:
-                logsWorkspace
-                    .padding(.top, 82)
-                    .padding(.horizontal, 34)
-                    .padding(.bottom, 30)
-                    .frame(maxWidth: 1220, maxHeight: .infinity)
-            }
+            .padding(.top, 82)
+            .padding(.horizontal, 34)
+            .padding(.bottom, 30)
+            .frame(maxWidth: 1220, maxHeight: .infinity)
+        } modeChanged: { panel in
+            if activeField != nil { activeField = nil }
+            if panel == .download { refreshDownloadedFiles() }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -3163,43 +3128,16 @@ struct ContentView: View {
 
     private var libraryWorkspace: some View {
         NavigationSplitView {
-            Group {
-                if rightPanel == .download {
-                    downloadLibrarySidebar
-                } else {
-                    appSidebar
-                }
-            }
-            .navigationSplitViewColumnWidth(min: 310, ideal: 340, max: 380)
-        } detail: {
-            Group {
-                if rightPanel == .download {
-                    downloadDetailPane
-                } else {
-                    appHistoryDetailPane
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .padding(.top, 12)
-            .padding(.leading, 14)
-            .padding(.trailing, 14)
-            .padding(.bottom, 12)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .toolbar(removing: .sidebarToggle)
-    }
-
-    private var searchWorkspace: some View {
-        NavigationSplitView {
-            appSidebar
+            ModePanes(selection: $rightPanel, search: appSidebar, downloads: downloadLibrarySidebar)
                 .navigationSplitViewColumnWidth(min: 310, ideal: 340, max: 380)
         } detail: {
-            appHistoryDetailPane
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, 12)
-                .padding(.leading, 14)
-                .padding(.trailing, 14)
-                .padding(.bottom, 4)
+            VStack(spacing: 0) {
+                ModePanes(selection: $rightPanel, search: appHistoryDetailPane, downloads: downloadDetailPane)
+                historyMetadataBar
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(.vertical, 22)
+            .padding(.horizontal, 24)
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar(removing: .sidebarToggle)
@@ -3340,22 +3278,7 @@ struct ContentView: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 34)
         }
-        .safeAreaBar(edge: .top, spacing: 4) {
-            sidebarSearchPanel
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
-        }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .contentMargins(.trailing, 0, for: .scrollIndicators)
-    }
-
-    private var sidebarScrollMask: some View {
-        VStack(spacing: 0) {
-            Rectangle().fill(Color.black)
-            LinearGradient(colors: [Color.black, Color.clear], startPoint: .top, endPoint: .bottom)
-                .frame(height: 22)
-        }
+        .sidebarHeader(sidebarSearchPanel)
     }
 
     private var sidebarSearchPanel: some View {
@@ -3510,16 +3433,11 @@ struct ContentView: View {
     @ViewBuilder
     private var appHistoryDetailPane: some View {
         if activeAppID.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text(String(localized: "选择 App 以继续。"))
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
-
-                historyMetadataBar
-            }
-            .padding(10)
-            .frame(maxHeight: .infinity, alignment: .top)
+            Text(String(localized: "选择 App 以继续。"))
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+                .padding(.bottom, 10)
         } else {
             VStack(alignment: .leading, spacing: 0) {
                 appHistoryHeader
@@ -3655,11 +3573,8 @@ struct ContentView: View {
                     }
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-
-                historyMetadataBar
-                    .padding(.top, catalog.versionResults.isEmpty ? 10 : 0)
             }
-            .padding(10)
+            .padding(.bottom, catalog.versionResults.isEmpty ? 10 : 0)
             .frame(maxHeight: .infinity, alignment: .top)
         }
     }
@@ -4216,22 +4131,6 @@ struct ContentView: View {
         }
     }
 
-    private var downloadWorkspace: some View {
-        NavigationSplitView {
-            downloadLibrarySidebar
-                .navigationSplitViewColumnWidth(min: 310, ideal: 340, max: 380)
-        } detail: {
-            downloadDetailPane
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .padding(.top, 12)
-                .padding(.leading, 14)
-                .padding(.trailing, 14)
-                .padding(.bottom, 12)
-        }
-        .navigationSplitViewStyle(.balanced)
-        .toolbar(removing: .sidebarToggle)
-    }
-
     private var downloadedLibraryItems: [DownloadedItem] {
         libraryFeature.downloadedItems.sorted {
             if $0.downloadDate != $1.downloadDate {
@@ -4242,11 +4141,9 @@ struct ContentView: View {
     }
 
     private var selectedDownloadedGroup: DownloadedAppGroup? {
-        if let selectedDownloadedGroupID = libraryFeature.selectedDownloadedGroupID,
-           let group = filteredDownloadedAppGroups.first(where: { $0.id == selectedDownloadedGroupID }) {
-            return group
-        }
-        return filteredDownloadedAppGroups.first
+        let groups = filteredDownloadedAppGroups
+        guard let selectedID = libraryFeature.selectedDownloadedGroupID else { return groups.first }
+        return groups.first { $0.id == selectedID } ?? groups.first
     }
 
     private func firstSelectedDownloadedGroupID() -> String? {
@@ -4254,16 +4151,17 @@ struct ContentView: View {
     }
 
     private var downloadLibrarySidebar: some View {
-        ScrollView {
+        let groups = filteredDownloadedAppGroups
+        return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                downloadSidebarHeader
+                downloadSidebarHeader(count: groups.count)
 
-                if filteredDownloadedAppGroups.isEmpty {
+                if groups.isEmpty {
                     Color.clear
                         .frame(maxWidth: .infinity, minHeight: 260)
                 } else {
                     LazyVStack(spacing: 4) {
-                        ForEach(filteredDownloadedAppGroups) { group in
+                        ForEach(groups) { group in
                             Button {
                                 handleDownloadedGroupSelection(group)
                             } label: {
@@ -4299,22 +4197,15 @@ struct ContentView: View {
             .padding(.horizontal, 18)
             .padding(.bottom, 34)
         }
-        .safeAreaBar(edge: .top, spacing: 4) {
-            downloadSidebarSearchPanel
-                .padding(.horizontal, 18)
-                .padding(.top, 8)
-                .padding(.bottom, 8)
-        }
-        .scrollEdgeEffectStyle(.soft, for: .top)
-        .contentMargins(.trailing, 0, for: .scrollIndicators)
+        .sidebarHeader(downloadSidebarSearchPanel)
     }
 
-    private var downloadSidebarHeader: some View {
+    private func downloadSidebarHeader(count: Int) -> some View {
         HStack(alignment: .firstTextBaseline) {
             Text(String(localized: "已下载 App"))
                 .font(.headline.weight(.semibold))
             Spacer()
-            Text(String(localized: "\(filteredDownloadedAppGroups.count) 个 App"))
+            Text(String(localized: "\(count) 个 App"))
                 .font(.subheadline)
                 .foregroundStyle(.secondary)
         }
@@ -4339,6 +4230,7 @@ struct ContentView: View {
             TextField(String(localized: "搜索 App"), text: $libraryFeature.downloadSearchQuery)
                 .textFieldStyle(.plain)
                 .font(.callout)
+                .focused($activeField, equals: .downloadSearch)
                 .lineLimit(1)
                 .padding(.leading, 8)
 
@@ -4422,8 +4314,6 @@ struct ContentView: View {
                     downloadedVersionsFooterBar(count: group.items.filter { $0.pendingJobID == nil }.count)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-
-                historyMetadataBar
             } else {
                 largeEmptyState(
                     systemImage: "tray.and.arrow.down",
@@ -4432,11 +4322,8 @@ struct ContentView: View {
                         ? String(localized: "可在设置中选择保存目录。")
                         : String(localized: "下载完成后会显示在这里。")
                 )
-
-                historyMetadataBar
             }
         }
-        .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
@@ -4874,7 +4761,7 @@ struct ContentView: View {
             case .versions:
                 versionsView
             case .download:
-                downloadWorkspace
+                libraryWorkspace
             case .logs:
                 logView
             }

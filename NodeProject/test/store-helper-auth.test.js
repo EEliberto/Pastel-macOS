@@ -63,6 +63,12 @@ console.log(JSON.stringify({ok:true,account,cookieState,versions:{ExternalVersio
         assert.equal(request.sessionKey,key);
         assert.deepEqual(calls.at(-1).argv, []);
         assert.equal((await second.loadSession()).frameworkAccount.password, undefined);
+
+        // The cached session hasn't expired locally, but Apple challenged it.
+        const retry = new Ipa({...credentials, CODE:'123456'});
+        await retry.helperRequest('listVersions', {app:{trackId:123}, platform:'iphone'});
+        const retried = (await readFile(trace,'utf8')).trim().split('\n').map(JSON.parse).slice(calls.length);
+        assert.deepEqual(retried.map(({req}) => [req.command, req.code]), [['login','123456'], ['listVersions','']]);
     } finally {
         for (const [name,value] of [['PASTEL_STORE_HELPER',previous.helper],['IPA_SESSION_DIR',previous.session]]) {
             if(value === undefined) delete process.env[name]; else process.env[name]=value;

@@ -121,10 +121,6 @@ func main() {
 		keys.values["account"] = encoded
 	}
 
-	emitPhase("authenticating")
-	if !appleAssetsCached() {
-		emitPhase("preparing")
-	}
 	fileSystem := &transferOperatingSystem{OperatingSystem: operatingsystem.New(), preserveDownloadFiles: input.PreservePartial, beforeTransfer: func() error {
 		if err := saveAuthenticationCookies(keys, input.Email, jar); err != nil {
 			return err
@@ -144,7 +140,12 @@ func main() {
 
 	account := input.Account
 	result := response{OK: true}
-	if input.Command != "login" && !canReuseAccount(input, keys) {
+	if input.Command == "login" || !canReuseAccount(input, keys) {
+		if appleAssetsCached() {
+			emitPhase("authenticating")
+		} else {
+			emitPhase("preparing")
+		}
 		login, loginErr := store.Login(appstore.LoginInput{
 			Email: input.Email, Password: input.Password, AuthCode: input.Code,
 		})
@@ -155,13 +156,7 @@ func main() {
 	}
 	switch input.Command {
 	case "login":
-		login, loginErr := store.Login(appstore.LoginInput{
-			Email: input.Email, Password: input.Password, AuthCode: input.Code,
-		})
-		if loginErr != nil {
-			abort(loginErrorCode(loginErr, input.Code), loginErr)
-		}
-		account = login.Account
+		// Completed above. Return the new session without a commerce request.
 	case "listVersions":
 		emitPhase("authorizing")
 		platform, platformErr := appstore.ParsePlatform(input.Platform)

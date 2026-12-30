@@ -34,20 +34,14 @@ func PrepareNativeDownload(store AppStore, input DownloadInput) (NativeDownloadP
 	if input.Platform == PlatformMacOS {
 		return NativeDownloadPlan{}, errors.New("native downloads currently support IPA packages")
 	}
+	// Match upstream Download: prepare device state alongside the lookup.
+	t.prewarmStoreAMD(input.Context)
 	macAddr, err := t.machine.MacAddress()
 	if err != nil {
 		return NativeDownloadPlan{}, fmt.Errorf("failed to get mac address: %w", err)
 	}
 
 	guid := strings.ReplaceAll(strings.ToUpper(macAddr), ":", "")
-
-	var machineGUID []byte
-	if input.Platform == PlatformMacOS {
-		guid, machineGUID, err = machineIdentity(macAddr)
-		if err != nil {
-			return NativeDownloadPlan{}, fmt.Errorf("failed to resolve machine identity: %w", err)
-		}
-	}
 
 	externalVersionID := input.ExternalVersionID
 	if externalVersionID == "" && (input.Platform == PlatformAppleTV || input.Platform == PlatformWatchOS || input.Platform == PlatformVisionOS) {
@@ -61,7 +55,6 @@ func PrepareNativeDownload(store AppStore, input DownloadInput) (NativeDownloadP
 		}
 	}
 
-	_ = machineGUID
 	res, resolvedPlatform, err := t.sendDownloadProduct(input.Context, input.Account, input.App, guid, externalVersionID, input.Platform)
 	if err != nil {
 		return NativeDownloadPlan{}, err

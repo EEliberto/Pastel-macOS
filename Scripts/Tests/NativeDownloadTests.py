@@ -38,6 +38,45 @@ actor Counter {
  static func main() async throws {
   let root = URL(fileURLWithPath: CommandLine.arguments[1])
   let base = URL(string: CommandLine.arguments[2])!
+  // Use a local worker that waits for phase delivery before returning JSON.
+  // Buffering until process exit would leave the UI stuck on one status.
+  let worker = #"""
+  cat >/dev/null
+  printf '@@IPA:phase=authen'
+  sleep 0.05
+  printf 'ticating\n@@IPA:phase=unknown\n@@IPA:phase=authorizing\n'
+  for i in {1..100}; do
+    if test -f signing-in && test -f authorizing; then
+      echo '{"ok":false,"code":"NEEDS_2FA","message":"test challenge"}'
+      exit 1
+    fi
+    sleep 0.02
+  done
+  echo '{"ok":false,"code":"PHASE_TIMEOUT","message":"missing live phase"}'
+  """#
+  try worker.write(to:root.appendingPathComponent("main.js"),atomically:true,encoding:.utf8)
+  let input = Data(#"{"code":"123456","sessionKey":"test"}"#.utf8)
+  let spec = NativeDownloadSpec(id:"phase",directory:root,workspace:root,
+    node:URL(fileURLWithPath:"/bin/bash"),project:root,environment:["PATH":"/bin:/usr/bin"],
+    credentials:input,email:"test@example.invalid",removeUpdates:false)
+  let refreshed = try JSONDecoder().decode([String:String].self,from:spec.credentialsForRefresh())
+  precondition(refreshed == ["sessionKey":"test"])
+  do {
+    _ = try await NativeDownloadEngine.shared.run(spec) { event in
+      let marker: String
+      switch event {
+      case .waiting, .preparing: return
+      case .authenticating: marker = "signing-in"
+      case .authorizing: marker = "authorizing"
+      default: preconditionFailure("unexpected phase")
+      }
+      _ = FileManager.default.createFile(atPath:root.appendingPathComponent(marker).path,contents:nil)
+    }
+    fatalError("missing challenge")
+  } catch let error as NativeDownloadError {
+    precondition(error.code == "NEEDS_2FA", error.code)
+  }
+  print("PASS: live split and combined helper phases, verification challenge and single-use code")
   let expected = try Data(contentsOf: root.appendingPathComponent("expected"))
   let raw = root.appendingPathComponent("raw")
   let first = Task { try await NativeFileTransfer(destination:raw) { _,_ in }.run(url:base.appendingPathComponent("slow")) }

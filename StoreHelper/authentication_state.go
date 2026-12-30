@@ -150,7 +150,8 @@ func (k *authenticationKeychain) Get(key string) ([]byte, error) {
 	defer k.mu.Unlock()
 	value, ok := k.values[key]
 	if !ok {
-		return nil, errors.New("not found")
+		// ipatool distinguishes a new device from a failed state read.
+		return nil, os.ErrNotExist
 	}
 	return append([]byte(nil), value...), nil
 }

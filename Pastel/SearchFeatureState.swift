@@ -5,7 +5,6 @@ import SwiftUI
 @MainActor
 @Observable
 final class SearchFeatureState {
-    var hoveredMode: RightPanelMode?
     var selectedApp: AppSearchResult?
     var selectedAppLocalIconPath: String?
     var remoteAppIcons: [String: NSImage] = [:]

@@ -13,6 +13,15 @@ func loginErrorCode(err error, authCode string) string {
 	if errors.Is(err, appstore.ErrAuthCodeRequired) {
 		return "AUTH_CODE_REQUIRED"
 	}
+	if errors.Is(err, appstore.ErrInvalidAuthCode) {
+		return "AUTH_CODE_INVALID"
+	}
+	if errors.Is(err, appstore.ErrInvalidCredentials) {
+		if authCode != "" {
+			return "AUTH_VERIFICATION_FAILED"
+		}
+		return "INVALID_CREDENTIALS"
+	}
 	if errors.Is(err, appstore.ErrPasswordTokenExpired) {
 		return "TOKEN_EXPIRED"
 	}
@@ -26,7 +35,7 @@ func loginErrorCode(err error, authCode string) string {
 	if errors.As(err, &responseErr) || errors.As(err, &transportErr) || errors.As(err, &networkErr) {
 		return "AUTH_SERVICE_ERROR"
 	}
-	// These errors are not exported sentinels in the pinned upstream version.
+	// Older Store responses can lack a typed error.
 	switch err.Error() {
 	case "apple did not complete verification; try a fresh 2FA code", "2FA code must contain exactly six digits":
 		return "AUTH_CODE_INVALID"

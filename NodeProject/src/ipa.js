@@ -225,7 +225,9 @@ export class Ipa {
     async login({force = false} = {}) {
         const previousSessionEntry = await this.loadSessionEntry();
         const previousSession = previousSessionEntry?.user || null;
-        if (!force) {
+        // An explicit verification retry must continue the challenge even
+        // when the previous (now rejected) session is still within its TTL.
+        if (!force && !this.creds.CODE) {
             const cachedUser = validSessionFor(this.creds.APPLE_ID, previousSessionEntry) ? previousSession : null;
             if (cachedUser) {
                 console.log(t('login_local_session', {id: this.creds.APPLE_ID}));
@@ -248,6 +250,7 @@ export class Ipa {
             }
         }
         if (lastError) throw lastError;
+        this.creds.CODE = '';
         console.log(t('login_success', {name: `${user.accountInfo.address.firstName} ${user.accountInfo.address.lastName}`}));
         this.applyUser(user, false);
         await this.saveSession(user).catch(error => {
@@ -549,10 +552,9 @@ export class Ipa {
             const message = error.message || String(error);
             // 用稳定的 error.code 判断商店会话过期（cookie/令牌失效），不依赖文案语言；Apple 英文消息保留兜底。
             const code = error.code;
-            const sessionMayBeExpired = (code === 'TOKEN_EXPIRED'
-                || (this.usedCachedSession
-                    && /401|403|Your password has changed\.?|password token is expired|token|session|authenticate|authorization|Sign In to the iTunes Store/i.test(message)))
-                && !/License not found|已拥有|already|not found/i.test(message);
+            const sessionMayBeExpired = code === 'TOKEN_EXPIRED'
+                || (this.usedCachedSession && (!code || code === 'STORE_FAILED')
+                    && /Your password has changed|password token is expired|Sign In to the iTunes Store/i.test(message));
             if (!sessionMayBeExpired) throw error;
 
             // Refresh the purchase token with the password already stored by
