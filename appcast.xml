@@ -3,6 +3,27 @@
     <channel>
         <title>Pastel</title>
         <item>
+            <title>20270101</title>
+            <pubDate>Fri, 01 Jan 2027 15:39:32 +0800</pubDate>
+            <link>https://github.com/EEliberto/Pastel-macOS/releases/tag/Pastel20270101</link>
+            <sparkle:version>2027010101</sparkle:version>
+            <sparkle:shortVersionString>20270101</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+            <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
+            <sparkle:criticalUpdate/>
+            <description sparkle:format="plain-text"><![CDATA[感谢你使用 Pastel！
+
+本次 20270101 更新内容
+
+1. 修复部分地区的 Vision 推荐和搜索结果中混入 iPhone 和 iPad 应用的问题，现在仅显示提供原生 visionOS 版本的 App。
+2. 修复部分地区无法从 Apple 获取 visionOS App 历史版本的问题。
+3. 多平台 App 在 Vision 列表中显示对应的 visionOS 版本号、大小和系统要求。
+
+如果你在使用 Pastel 时遇到任何问题，请在 GitHub 中提交 Issue。
+]]></description>
+            <enclosure url="https://github.com/EEliberto/Pastel-macOS/releases/download/Pastel20270101/Pastel-20270101-build-2027010101.dmg" sparkle:edSignature="9K36WbXoFi6OmLdztytJVlfuSWGvYBbHSI92fa0Q4OstuEnVmsVqLnEiSvEpp+JKokAdCsOuFMN/3/N1/jO2Cw==" length="72802341" type="application/octet-stream"/>
+        </item>
+        <item>
             <title>20261230.1</title>
             <pubDate>Wed, 30 Dec 2026 10:25:28 +0800</pubDate>
             <link>https://github.com/EEliberto/Pastel-macOS/releases/tag/Pastel20261230.1</link>
