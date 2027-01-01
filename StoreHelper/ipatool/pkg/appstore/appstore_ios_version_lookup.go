@@ -28,46 +28,51 @@ type catalogVersionPlatformAttributes struct {
 	ExternalVersionID platformVersionExternalID `json:"externalVersionId,omitempty"`
 }
 
-func (t *appstore) lookupLatestIOSExternalVersionID(app App, countryCode string, platform Platform) (string, error) {
+func (t *appstore) lookupCatalogExternalVersionID(app App, countryCode string, platform Platform) (string, error) {
+	device, key, system := string(platform), "ios", "iOS"
+	if platform == PlatformVisionOS {
+		device, key, system = "realityDevice", "xros", "visionOS"
+	}
+
 	// This is the JSON catalog API used by the public App Store client.
 	res, err := t.platformClient.Send(http.Request{
-		URL:            fmt.Sprintf("https://apps.apple.com/api/apps/v1/catalog/%s/apps/%d?platform=%s", strings.ToLower(countryCode), app.ID, platform),
+		URL:            fmt.Sprintf("https://apps.apple.com/api/apps/v1/catalog/%s/apps/%d?platform=%s", strings.ToLower(countryCode), app.ID, device),
 		Method:         http.MethodGET,
 		ResponseFormat: http.ResponseFormatJSON,
 	})
 	if err != nil {
-		return "", fmt.Errorf("iOS catalog lookup request failed: %w", err)
+		return "", fmt.Errorf("%s catalog lookup request failed: %w", system, err)
 	}
 
-	if res.StatusCode == gohttp.StatusNotFound {
+	if res.StatusCode == gohttp.StatusNotFound && platform != PlatformVisionOS {
 		return "", errIOSCatalogAppNotFound
 	}
 
 	if res.StatusCode != gohttp.StatusOK {
-		return "", fmt.Errorf("iOS catalog lookup returned HTTP %d", res.StatusCode)
+		return "", fmt.Errorf("%s catalog lookup returned HTTP %d", system, res.StatusCode)
 	}
 
 	if len(res.Data.Data) != 1 {
-		return "", errors.New("iOS catalog lookup must return exactly one app")
+		return "", fmt.Errorf("%s catalog lookup must return exactly one app", system)
 	}
 
 	item := res.Data.Data[0]
 	if item.ID != strconv.FormatInt(app.ID, 10) || item.Type != "apps" {
-		return "", errors.New("iOS catalog lookup returned a different app")
+		return "", fmt.Errorf("%s catalog lookup returned a different app", system)
 	}
 
-	attributes, ok := item.Attributes.PlatformAttributes["ios"]
-	if !ok || !slices.Contains(item.Attributes.DeviceFamilies, string(platform)) {
-		return "", errors.New("iOS catalog lookup returned no metadata for the requested platform")
+	attributes, ok := item.Attributes.PlatformAttributes[key]
+	if !ok || !slices.Contains(item.Attributes.DeviceFamilies, device) {
+		return "", fmt.Errorf("%s catalog lookup returned no metadata for the requested platform", system)
 	}
 
 	if app.BundleID != "" && attributes.BundleID != app.BundleID {
-		return "", errors.New("iOS catalog lookup returned a different bundle identifier")
+		return "", fmt.Errorf("%s catalog lookup returned a different bundle identifier", system)
 	}
 
 	version := string(attributes.ExternalVersionID)
 	if id, err := strconv.ParseUint(version, 10, 64); err != nil || id == 0 {
-		return "", errors.New("iOS catalog lookup returned no valid external version id")
+		return "", fmt.Errorf("%s catalog lookup returned no valid external version id", system)
 	}
 
 	return version, nil

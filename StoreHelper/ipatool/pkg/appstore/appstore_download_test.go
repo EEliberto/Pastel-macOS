@@ -235,10 +235,13 @@ var _ = Describe("AppStore (Download)", func() {
 	})
 
 	When("platform is visionOS", func() {
-		It("resolves and sends the visionOS external version id", func() {
+		It("falls back to the native visionOS product page when the catalog is unavailable", func() {
 			mockMachine.EXPECT().
 				MacAddress().
 				Return("00:11:22:33:44:55", nil)
+
+			mockPlatformClient.EXPECT().Send(gomock.Any()).
+				Return(http.Result[platformVersionLookupResult]{StatusCode: 503}, nil)
 
 			mockStorefrontClient.EXPECT().
 				Send(gomock.Any()).

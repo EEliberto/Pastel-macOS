@@ -40,6 +40,47 @@ var _ = Describe("AppStore (ListVersions)", func() {
 		ctrl.Finish()
 	})
 
+	It("pins the native visionOS version from the account's catalog and keeps the full history", func() {
+		mockMachine.EXPECT().MacAddress().Return("00:11:22:33:44:55", nil)
+		catalog := decodeCatalogResponse(`{"data":[{"type":"apps","id":"42","attributes":{
+			"deviceFamilies":["iphone","realityDevice","ipad"],
+			"platformAttributes":{"ios":{"externalVersionId":111},"xros":{"bundleId":"com.example.app","externalVersionId":"222"}}
+		}}]}`)
+		gomock.InOrder(
+			mockPlatformClient.EXPECT().Send(http.Request{
+				URL:            "https://apps.apple.com/api/apps/v1/catalog/us/apps/42?platform=realityDevice",
+				Method:         http.MethodGET,
+				ResponseFormat: http.ResponseFormatJSON,
+			}).Return(http.Result[platformVersionLookupResult]{StatusCode: 200, Data: catalog}, nil),
+			mockDownloadClient.EXPECT().Send(gomock.Any()).Do(func(req http.Request) {
+				Expect(req.Payload.(*http.XMLPayload).Content).To(HaveKeyWithValue("externalVersionId", "222"))
+			}).Return(http.Result[downloadResult]{StatusCode: 200, Data: downloadResult{Items: []downloadItemResult{{Metadata: map[string]interface{}{
+				"softwareVersionExternalIdentifiers": []interface{}{uint64(220), uint64(221), uint64(222)},
+				"softwareVersionExternalIdentifier":  uint64(222),
+			}}}}}, nil),
+		)
+		out, err := as.ListVersions(ListVersionsInput{
+			Account: Account{StoreFront: "143441-1,34"}, App: App{ID: 42, BundleID: "com.example.app"}, Platform: PlatformVisionOS,
+		})
+		Expect(err).ToNot(HaveOccurred())
+		Expect(out.ExternalVersionIdentifiers).To(Equal([]string{"220", "221", "222"}))
+		Expect(out.LatestExternalVersionID).To(Equal("222"))
+	})
+
+	It("never requests an iOS history if the catalog and redirected page lack native visionOS metadata", func() {
+		pages := http.NewMockClient[[]byte](ctrl)
+		as.(*appstore).storefrontClient = pages
+		mockMachine.EXPECT().MacAddress().Return("00:11:22:33:44:55", nil)
+		mockPlatformClient.EXPECT().Send(gomock.Any()).Return(http.Result[platformVersionLookupResult]{
+			StatusCode: 200, Data: decodeCatalogResponse(arcadeCatalogResponse),
+		}, nil)
+		pages.EXPECT().Send(gomock.Any()).Return(http.Result[[]byte]{
+			StatusCode: 200, Data: storefrontPageFixture(storefrontSearchItemFixture("AppSearchResult", "42", "ios", "42", "1002")),
+		}, nil)
+		_, err := as.ListVersions(ListVersionsInput{Account: Account{StoreFront: "143441"}, App: App{ID: 42}, Platform: PlatformVisionOS})
+		Expect(err).To(MatchError(ContainSubstring("visionOS catalog lookup returned no metadata")))
+	})
+
 	It("pins the Mac offer before requesting a universal app's version history", func() {
 		pages := http.NewMockClient[[]byte](ctrl)
 		as.(*appstore).storefrontClient = pages

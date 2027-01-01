@@ -82,7 +82,7 @@ var _ = Describe("iOS catalog version fallback", func() {
 
 	DescribeTable("rejects unusable API metadata", func(body string, message string) {
 		client.EXPECT().Send(gomock.Any()).Return(http.Result[platformVersionLookupResult]{StatusCode: 200, Data: decodeCatalogResponse(body)}, nil)
-		_, err := store.lookupLatestIOSExternalVersionID(app, "US", PlatformIPhone)
+		_, err := store.lookupCatalogExternalVersionID(app, "US", PlatformIPhone)
 		Expect(err).To(MatchError(ContainSubstring(message)))
 	},
 		Entry("no app", `{"data":[]}`, "exactly one app"),
@@ -101,7 +101,7 @@ var _ = Describe("iOS catalog version fallback", func() {
 
 	It("supports requests made with only an app ID", func() {
 		client.EXPECT().Send(gomock.Any()).Return(http.Result[platformVersionLookupResult]{StatusCode: 200, Data: decodeCatalogResponse(arcadeCatalogResponse)}, nil)
-		version, err := store.lookupLatestIOSExternalVersionID(App{ID: app.ID}, "US", PlatformIPhone)
+		version, err := store.lookupCatalogExternalVersionID(App{ID: app.ID}, "US", PlatformIPhone)
 		Expect(err).ToNot(HaveOccurred())
 		Expect(version).To(Equal("1002"))
 	})

@@ -58,30 +58,9 @@ function searchEntityForPlatform(platform) {
 }
 
 function appPlatformFromItem(item, fallback = '') {
-    const normalizedFallback = normalizeSearchPlatform(fallback);
-    if (normalizedFallback === 'vision') return 'vision';
     const supportedDevices = Array.isArray(item?.supportedDevices) ? item.supportedDevices : [];
-    const searchable = [
-        ...supportedDevices,
-        ...(Array.isArray(item?.features) ? item.features : []),
-        item?.kind,
-        item?.trackViewUrl,
-    ].map(value => asText(value).toLowerCase());
-    if (searchable.some(value => value.includes('vision') || value.includes('reality'))) return 'vision';
-    if (normalizedFallback === 'ipad') return 'ipad';
-    return 'iphone';
-}
-
-function isVisionCompatibleItem(item) {
-    const supportedDevices = Array.isArray(item?.supportedDevices) ? item.supportedDevices : [];
-    const searchable = [
-        ...supportedDevices,
-        ...(Array.isArray(item?.features) ? item.features : []),
-        item?.kind,
-        item?.trackViewUrl,
-    ].map(value => asText(value).toLowerCase());
-
-    return searchable.some(value => value.includes('vision') || value.includes('reality'));
+    if (supportedDevices.some(device => /^(?:AppleVisionPro|RealityDevice)/i.test(device))) return 'vision';
+    return normalizeSearchPlatform(fallback);
 }
 
 function normalizeApp(item, source = 'apple', platform = '') {
@@ -143,45 +122,136 @@ function normalizeLegacyRSSApp(item, source = 'apple-rss') {
     };
 }
 
-function extractAppleAppIdsFromHTML(html) {
-    const ids = [];
-    const seen = new Set();
-    const text = asText(html);
-    const patterns = [
-        /https:\/\/apps\.apple\.com\/[^"'/?#]+\/app\/[^"'?#]*\/id(\d{5,})(?=[?"'#])/g,
-        /\/app\/[^"'?#]*\/id(\d{5,})(?=[?"'#])/g,
-    ];
+// Only take candidates from the requested Vision page. Apple sometimes redirects
+// to a different storefront's iPhone Today page even for a Vision search.
+function visionPageIDs(html, country, term) {
+    const script = asText(html).match(/<script\b[^>]*\bid=["']serialized-server-data["'][^>]*>([\s\S]*?)<\/script>/i);
+    if (!script) return null;
+    const page = JSON.parse(script[1]).data?.find(({intent, data}) =>
+        intent?.storefront === country && (term
+            ? intent.platform === 'vision' && intent.term === term
+            : data?.canonicalURL === `https://apps.apple.com/${country}/vision/apps-and-games`));
+    if (!Array.isArray(page?.data?.shelves)) return null;
 
-    for (const pattern of patterns) {
-        let match;
-        while ((match = pattern.exec(text)) !== null) {
-            const id = match[1];
-            if (!id || seen.has(id)) continue;
-            seen.add(id);
-            ids.push(id);
+    const ids = new Set();
+    function collect(value) {
+        if (!value || typeof value !== 'object') return;
+        const offer = value.purchaseConfiguration;
+        if (offer?.metricsPlatformDisplayStyle === 'vision' && offer.appPlatforms?.includes('vision')) {
+            const id = new URLSearchParams(offer.buyParams).get('salableAdamId');
+            if (id && /^\d+$/.test(id)) ids.add(id);
         }
+        for (const child of Object.values(value)) collect(child);
     }
-
-    return ids;
+    collect(page.data.shelves);
+    return [...ids];
 }
 
-async function fetchVisionAppIDs({country = 'cn', term = ''} = {}) {
-    const cleanCountry = asText(country).toLowerCase() || 'cn';
-    const cleanTerm = asText(term);
-    const url = cleanTerm
-        ? `https://apps.apple.com/${cleanCountry}/vision/search?term=${encodeURIComponent(cleanTerm)}`
-        : `https://apps.apple.com/${cleanCountry}/vision/apps-and-games`;
-    const {data} = await catalogClient.get(url, {
-        headers: {
-            'Accept': 'text/html,application/xhtml+xml',
-        },
-    });
-    return extractAppleAppIdsFromHTML(data);
+// The public Vision Pro guide also includes Vision-only apps absent from
+// general charts. Read its App Store links as text, never execute the script.
+async function visionGuideIDs() {
+    const origin = 'https://explore.appleservices.apple';
+    const options = {maxRedirects: 0, timeout: 3500, responseType: 'text'};
+    const {data: html} = await catalogClient.get(`${origin}/apple-vision-pro`, options);
+    const source = html.match(/<script\b[^>]*\bsrc=["'](\/mdsa\/[^"']+\/props\/[^"']+\.js[^"']*)["']/i)?.[1];
+    if (!source) return [];
+    const url = new URL(source.replaceAll('&amp;', '&'), origin);
+    if (url.origin !== origin) return [];
+    const {data} = await catalogClient.get(url.href, options);
+    return Array.from(data.matchAll(/https:\/\/apps\.apple\.com\/[a-z]{2}\/app\/[^/"'?#\s]+\/id(\d+)/gi), m => m[1]);
+}
+
+async function discoverVisionApps(country, term = '') {
+    const url = `https://apps.apple.com/${country}/vision/${term ? 'search' : 'apps-and-games'}`;
+    let ids = null;
+    try {
+        const {data} = await catalogClient.get(url, {
+            params: term ? {term} : undefined,
+            headers: {'Accept': 'text/html,application/xhtml+xml'},
+            maxRedirects: 0,
+            timeout: 5000,
+        });
+        ids = visionPageIDs(data, country, term);
+    } catch {
+        // Keep the selected country when a redirect or markup change prevents discovery.
+    }
+    if (ids !== null) return lookupVisionApps(ids, country);
+
+    const guide = visionGuideIDs().catch(() => []);
+    if (!term) {
+        const featured = await guide;
+        if (featured.length) return lookupVisionApps(featured, country);
+        const ranked = await fetchRankedRSSApps(country);
+        return lookupVisionApps(ranked.map(app => app.id), country);
+    }
+
+    const [{data}, featured] = await Promise.all([
+        catalogClient.get('https://itunes.apple.com/search', {
+            params: {term, country, entity: 'software', limit: 100},
+        }),
+        guide,
+    ]);
+    const matches = new Set((data.results || []).map(item => asText(item.trackId)));
+    const apps = await lookupVisionApps([...matches, ...featured], country);
+    const query = term.toLowerCase();
+    return apps.filter(app => matches.has(app.id)
+        || app.name.toLowerCase().includes(query) || app.artistName.toLowerCase().includes(query));
+}
+
+function normalizeVisionApp(item, country) {
+    const attributes = item.attributes;
+    const native = attributes?.platformAttributes?.xros;
+    if (item.type !== 'apps' || !Array.isArray(attributes?.deviceFamilies) || !attributes.deviceFamilies.includes('realityDevice')
+        || !/^[1-9]\d*$/.test(asText(native?.externalVersionId))) return null;
+
+    const current = native.versionHistory?.find(entry =>
+        asText(entry.externalVersionId) === asText(native.externalVersionId));
+    const offer = native.offers?.[0];
+    return normalizeApp({
+        trackId: item.id,
+        trackName: attributes.name,
+        artistName: attributes.artistName,
+        bundleId: native.bundleId,
+        version: current?.versionDisplay,
+        minimumOsVersion: native.minimumOSVersion,
+        formattedPrice: offer?.priceFormatted,
+        price: offer?.price,
+        fileSizeBytes: offer?.assets?.[0]?.size,
+        artworkUrl100: asText(native.artwork?.url).replace('{w}x{h}{c}.{f}', '128x128bb.jpg'),
+        trackViewUrl: `https://apps.apple.com/${country}/app/id${item.id}?platform=vision`,
+        currentVersionReleaseDate: current?.releaseDate || native.releaseDate,
+    }, 'apple', 'vision');
+}
+
+async function lookupVisionApps(ids, country) {
+    const unique = [...new Set(ids.map(asText).filter(id => /^\d+$/.test(id)))];
+    const batches = [];
+    for (let i = 0; i < unique.length; i += 100) {
+        batches.push(catalogClient.get(`https://apps.apple.com/api/apps/v1/catalog/${country}/apps`, {
+            params: {
+                ids: unique.slice(i, i + 100).join(','),
+                platform: 'realityDevice',
+                extend: 'versionHistory',
+                l: catalogLocale().replace('_', '-'),
+            },
+            maxRedirects: 0,
+        }));
+    }
+    const byId = new Map();
+    for (const {data} of await Promise.all(batches)) {
+        for (const item of data.data) {
+            if (item.href && item.href.split('?')[0] !== `/v1/catalog/${country}/apps/${item.id}`) continue;
+            const app = normalizeVisionApp(item, country);
+            if (app) byId.set(app.id, app);
+        }
+    }
+    return unique.map(id => byId.get(id)).filter(Boolean);
 }
 
 async function lookupAppsByIds(ids, {country = 'cn', platform = 'iphone'} = {}) {
     if (!ids.length) return [];
     const cleanPlatform = normalizeSearchPlatform(platform);
+    if (cleanPlatform === 'vision') return lookupVisionApps(ids, asText(country).toLowerCase() || 'cn');
 
     const {data} = await catalogClient.get('https://itunes.apple.com/lookup', {
         params: {
@@ -191,11 +261,7 @@ async function lookupAppsByIds(ids, {country = 'cn', platform = 'iphone'} = {}) 
         },
     });
 
-    let rawResults = Array.isArray(data.results) ? data.results : [];
-    if (cleanPlatform === 'vision') {
-        const visionResults = rawResults.filter(isVisionCompatibleItem);
-        if (visionResults.length) rawResults = visionResults;
-    }
+    const rawResults = Array.isArray(data.results) ? data.results : [];
     const apps = rawResults.map(item => normalizeApp(item, 'apple', cleanPlatform));
     const byId = new Map(apps.map(app => [app.id, app]));
     return ids.map(id => byId.get(id)).filter(Boolean);
@@ -315,21 +381,7 @@ async function officialCurrentVersion(appId, options = {}) {
 }
 
 async function lookupApp(appId, {country = 'cn', platform = 'iphone'} = {}) {
-    const cleanPlatform = normalizeSearchPlatform(platform);
-    const {data} = await catalogClient.get('https://itunes.apple.com/lookup', {
-        params: {
-            id: appId,
-            country,
-            entity: searchEntityForPlatform(cleanPlatform),
-        },
-    });
-
-    let rawResults = Array.isArray(data.results) ? data.results : [];
-    if (cleanPlatform === 'vision') {
-        const visionResults = rawResults.filter(isVisionCompatibleItem);
-        if (visionResults.length) rawResults = visionResults;
-    }
-    const results = rawResults.map(item => normalizeApp(item, 'apple', cleanPlatform));
+    const results = await lookupAppsByIds([asText(appId)], {country, platform});
     return {
         queryType: 'lookup',
         count: results.length,
@@ -346,8 +398,8 @@ async function searchApps(term, {country = 'cn', platform = 'iphone', limit = 30
     }
 
     if (cleanPlatform === 'vision') {
-        const ids = await fetchVisionAppIDs({country, term});
-        const detailed = await lookupAppsByIds(ids, {country, platform: cleanPlatform});
+        const cleanCountry = asText(country).toLowerCase() || 'cn';
+        const detailed = await discoverVisionApps(cleanCountry, asText(term));
         const results = detailed.slice(0, cleanLimit);
         return {
             queryType: 'search',
@@ -361,15 +413,11 @@ async function searchApps(term, {country = 'cn', platform = 'iphone', limit = 30
             term,
             country,
             entity: searchEntityForPlatform(cleanPlatform),
-            limit: cleanPlatform === 'vision' ? Math.min(cleanLimit * 4, 200) : cleanLimit,
+            limit: cleanLimit,
         },
     });
 
-    let rawResults = Array.isArray(data.results) ? data.results : [];
-    if (cleanPlatform === 'vision') {
-        const visionResults = rawResults.filter(isVisionCompatibleItem);
-        if (visionResults.length) rawResults = visionResults;
-    }
+    const rawResults = Array.isArray(data.results) ? data.results : [];
     const results = rawResults.slice(0, cleanLimit).map(item => normalizeApp(item, 'apple', cleanPlatform));
     return {
         queryType: 'search',
@@ -435,15 +483,14 @@ async function featuredApps({country = 'cn', platform = 'iphone', limit = 30, of
     const cleanOffset = Math.max(0, Number(offset) || 0);
 
     if (cleanPlatform === 'vision') {
-        const ids = await fetchVisionAppIDs({country: cleanCountry});
-        const pageIDs = ids.slice(cleanOffset, cleanOffset + cleanLimit);
-        const results = await lookupAppsByIds(pageIDs, {country: cleanCountry, platform: cleanPlatform});
+        const apps = await discoverVisionApps(cleanCountry);
+        const results = apps.slice(cleanOffset, cleanOffset + cleanLimit);
         return {
             queryType: 'featured',
-            count: ids.length,
+            count: apps.length,
             offset: cleanOffset,
             limit: cleanLimit,
-            hasMore: cleanOffset + cleanLimit < ids.length,
+            hasMore: cleanOffset + cleanLimit < apps.length,
             results,
         };
     }

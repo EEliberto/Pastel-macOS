@@ -2205,6 +2205,14 @@ final class DownloadManager {
     }
 }
 
+private func isVisionPlatform(_ platform: String?, artworkURL: String) -> Bool {
+    switch platform?.lowercased() {
+    case "vision", "visionos", "visionpro", "xros", "realitydevice": true
+    case "iphone", "ipad": false
+    default: artworkURL.lowercased().contains(".lsr/")
+    }
+}
+
 struct AppSearchResult: Decodable, Identifiable, Hashable {
     let id: String
     let name: String
@@ -2225,10 +2233,7 @@ struct AppSearchResult: Decodable, Identifiable, Hashable {
     }
 
     var isVisionApp: Bool {
-        let normalizedPlatform = (platform ?? "").lowercased()
-        return normalizedPlatform.contains("vision")
-            || artworkUrl.lowercased().contains(".lsr/")
-            || trackViewUrl.lowercased().contains("/vision")
+        isVisionPlatform(platform, artworkURL: artworkUrl)
     }
 }
 
@@ -2293,8 +2298,7 @@ struct DownloadedItem: Identifiable, Hashable, Sendable {
     }
 
     var isVisionApp: Bool {
-        softwarePlatform.lowercased().contains("vision")
-            || artworkUrl.lowercased().contains(".lsr/")
+        isVisionPlatform(softwarePlatform, artworkURL: artworkUrl)
     }
 }
 

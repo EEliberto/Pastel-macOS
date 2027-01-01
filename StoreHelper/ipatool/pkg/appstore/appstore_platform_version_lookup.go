@@ -73,7 +73,19 @@ func (t *appstore) lookupLatestExternalVersionID(acc Account, app App, platform 
 	}
 
 	if platform == PlatformVisionOS {
-		return t.lookupLatestVisionOSExternalVersionID(app.ID, countryCode)
+		// The web storefront can redirect a foreign product page to a local
+		// iPhone landing page. The MDM lookup can also return the iOS build.
+		version, catalogErr := t.lookupCatalogExternalVersionID(app, countryCode, platform)
+		if catalogErr == nil {
+			return version, nil
+		}
+
+		version, pageErr := t.lookupLatestVisionOSExternalVersionID(app.ID, countryCode)
+		if pageErr != nil {
+			return "", fmt.Errorf("%w; visionOS product page fallback failed: %w", catalogErr, pageErr)
+		}
+
+		return version, nil
 	}
 
 	metadataPlatform, err := platform.metadataPlatform()
@@ -135,7 +147,7 @@ func (t *appstore) lookupLatestExternalVersionID(acc Account, app App, platform 
 	if platform == PlatformIPhone || platform == PlatformIPad {
 		// Apple Arcade apps can be absent from every MDM catalog. The App
 		// Store's catalog API still exposes their current iOS version.
-		version, err := t.lookupLatestIOSExternalVersionID(app, countryCode, platform)
+		version, err := t.lookupCatalogExternalVersionID(app, countryCode, platform)
 		if err == nil {
 			return version, nil
 		}
@@ -165,6 +177,10 @@ func (t *appstore) lookupLatestVisionOSExternalVersionID(appID int64, countryCod
 	externalVersionID, err := visionExternalVersionID(res.Data, appID)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse visionOS version lookup response: %w", err)
+	}
+
+	if id, err := strconv.ParseUint(externalVersionID, 10, 64); err != nil || id == 0 {
+		return "", errors.New("visionOS product page returned no valid external version id")
 	}
 
 	return externalVersionID, nil
